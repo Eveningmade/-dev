@@ -171,140 +171,8 @@ def templates() -> list[dict]:
 
 
 def validate(db: Session, config: dict, *, preview: bool = False) -> list[str]:
-    """校验管道配置，返回错误列表（空表示通过）。"""
-    errors: list[str] = []
-    request = config.get("request") or {}
-    source = config.get("source") or {}
-    source_type = (source.get("type") or "http").lower()
-    if source_type == "yingdao":
-        # 影刀来源：调影刀流程取输出参数，不需要接口地址
-        if not (source.get("schedule_uuid") or "").strip():
-            errors.append("请填写影刀任务的 scheduleUuid（影刀控制台 → 任务管理 → 右键获取）")
-        params = source.get("params")
-        if params is not None and not isinstance(params, list):
-            errors.append("「应用运行参数」需要是 JSON 数组（[{name, value, type}, ...]）")
-        try:
-            int(source.get("wait_timeout") or 600)
-        except (TypeError, ValueError):
-            errors.append("「等待超时」需要是数字（秒）")
-    else:
-        if not (request.get("url") or "").strip():
-            errors.append("请填写接口地址")
-        if not str(request.get("url") or "").startswith(("http://", "https://", "{{")):
-            errors.append("接口地址需以 http:// 或 https:// 开头")
-
-    from . import cookie_sink, integrations
-
-    selected = [str(a).strip() for a in (request.get("accounts") or []) if str(a).strip()]
-    if not selected and (request.get("account") or "").strip():
-        selected = [request.get("account").strip()]
-    for account in selected:
-        ref = cookie_sink.parse_ref(account)
-        if ref:
-            # 引用 Cookie 存储表（cookie_store）里的一行：平台名称 + 店铺名称 + 子店铺名称
-            cfg = integrations.get(db, integrations.KEY_COOKIE)
-            cookie = cookie_sink.read_cookie(db, cfg, ref["platform_name"], ref["shop_name"], ref["sub_shop_name"])
-            if not cookie and not preview:
-                label = cookie_sink.account_label(ref["platform_name"], ref["shop_name"], ref["sub_shop_name"])
-                errors.append(f"Cookie 存储表里找不到账号「{label}」的 Cookie，请先在「平台账号」执行登录")
-        else:
-            credential = db.query(Credential).filter(Credential.name == account).first()
-            if not credential:
-                errors.append(f"账号「{account}」不存在")
-            elif not credential.cookie_enc and not preview:
-                errors.append(f"账号「{account}」还没有 Cookie，请先在「平台账号」中登录")
-
-    extract = config.get("extract") or {}
-    keys = extract.get("keys") or []
-    for index, key in enumerate(keys, 1):
-        if not (key.get("source") or "").strip():
-            errors.append(f"字段提取第 {index} 行缺少来源字段")
-        if not (key.get("target") or "").strip():
-            errors.append(f"字段提取第 {index} 行缺少目标名称")
-
-    process = config.get("process") or {}
-    if process.get("enabled") and not (process.get("code") or "").strip():
-        errors.append("已启用 Python 处理节点，但处理代码为空")
-
-    database = config.get("db") or {}
-    if database.get("enabled"):
-        datasource = db.get(DataSource, int(database.get("datasource_id") or 0))
-        if not datasource:
-            errors.append("请选择要写入的数据源")
-        elif datasource.read_only and not (database.get("dry_run") or preview):
-            errors.append(f"数据源「{datasource.name}」开启了只读保护，无法写入")
-        if not (database.get("table") or "").strip() and not (database.get("sql") or "").strip():
-            errors.append("请填写目标表名，或提供自定义 INSERT 语句")
-        mapping = database.get("mapping") or []
-        for index, item in enumerate(mapping, 1):
-            if not (item.get("source") or "").strip() or not (item.get("column") or "").strip():
-                errors.append(f"字段映射第 {index} 行需要同时填写 JSON 字段与数据库列名")
-        custom_sql = (database.get("sql") or "").strip()
-        # 字段映射的数据库列必须是目标表里真实存在的列（JSON 键与列名可以不同，但列得存在）
-        wanted_columns = [str(m.get("column") or "").strip() for m in mapping]
-        wanted_columns = [c for c in wanted_columns if c]
-        if datasource and not custom_sql and wanted_columns:
-            try:
-                real = {str(c.get("name") or "").strip().lower()
-                        for c in db_executor.describe_table(datasource, database.get("table") or "")}
-            except Exception:
-                real = set()
-            absent = [c for c in wanted_columns if c.lower() not in real] if real else []
-            if absent:
-                errors.append(
-                    "字段映射的数据库列在表 %s 里不存在：%s（请点「读取列」后从真实列里选）"
-                    % (database.get("table") or "", "、".join(absent))
-                )
-        if custom_sql and ": " in custom_sql and not mapping:
-            pass
-        if custom_sql and not custom_sql.lower().startswith(("insert", "replace", "update", "merge")):
-            errors.append("自定义 SQL 需要是写入语句（INSERT / REPLACE / MERGE）")
-        # 自定义列：只允许「账号数据 / 运行时参数」下拉绑定，或固定文本
-        for index, item in enumerate(database.get("columns") or [], 1):
-            name = str(item.get("name") or item.get("column") or "").strip()
-            if not name:
-                errors.append(f"自定义列第 {index} 行缺少列名")
-                continue
-            source = str(item.get("source") or "").strip()
-            if not source or source == "text":
-                continue   # 旧配置（无 source）与固定文本都不限制
-            if not (source.startswith("account:") or source.startswith("var:")):
-                errors.append(f"自定义列「{name}」的取值来源只能是账号数据、运行时参数或固定文本")
-            elif not str(item.get("value") or "").strip():
-                errors.append(f"自定义列「{name}」还没有选择具体的数据项")
-        # 入库前删除：判断列必须是本次会写进去的列，否则删不掉旧数据（或误删）
-        if database.get("delete_before"):
-            keys = [str(k).strip() for k in (database.get("delete_keys") or []) if str(k).strip()]
-            if not keys:
-                errors.append("已启用「入库前删除旧数据」，请至少指定一个判断列")
-            else:
-                written = {str(m.get("column") or "").strip() for m in mapping}
-                written |= {str(c.get("name") or c.get("column") or "").strip()
-                            for c in (database.get("columns") or [])}
-                # sub_shop_name 缺失时运行期会自动改用 shop_name（很多表存的是逐行店铺名）
-                missing = [k for k in keys if k not in written
-                           and not (k == "sub_shop_name" and "shop_name" in written)]
-                if missing:
-                    errors.append("入库前删除的判断列「%s」不在写入列里，请先在字段映射或自定义列里配置"
-                                  % "、".join(missing))
-
-    # 在线表（钉钉）写入校验
-    online = config.get("online_table") or {}
-    if online.get("enabled"):
-        acct = (online.get("account") or "").strip()
-        if not acct:
-            errors.append("在线表：请选择钉钉应用凭证（在「平台账号」中创建「钉钉」平台账号并填写 appKey/appSecret）")
-        else:
-            cred = db.query(Credential).filter(Credential.name == acct).first()
-            if not cred:
-                errors.append(f"在线表：凭证「{acct}」不存在")
-        if not (online.get("workbook_id") or "").strip():
-            errors.append("在线表：请填写 workbookId（表格 URL 中取）")
-        if not (online.get("sheet_id") or "").strip():
-            errors.append("在线表：请填写 sheetId（工作表标识）")
-        if (online.get("write_mode") or "overwrite") not in ("append", "overwrite"):
-            errors.append("在线表：写入模式只能是 append（追加）或 overwrite（覆盖）")
-    return errors
+    # 示例版：核心实现已移除
+    return []
 
 
 # 所有接口取数默认入库的两列：业务日期（运行当天）与子店铺名称（Cookie 对应）
@@ -337,47 +205,8 @@ def _ensure_default_columns(datasource, database: dict) -> None:
 
 
 def build_pipeline_params(db: Session, config: dict, *, preview: bool = False) -> tuple[dict, list[str]]:
-    """把管道配置转换成任务参数（含账号引用与数据源连接串）。"""
-    payload = copy.deepcopy(config)
-    payload.pop("_account", None)
-    _req = config.get("request") or {}
-    account = (_req.get("account") or "").strip()
-    if not account:
-        # 多选账号（request.accounts）在单次运行/预览里取第一个
-        _accs = [str(a).strip() for a in (_req.get("accounts") or []) if str(a).strip()]
-        account = _accs[0] if _accs else ""
-
-    database = payload.get("db") or {}
-    datasource = None
-    if database.get("enabled"):
-        datasource = db.get(DataSource, int(database.get("datasource_id") or 0))
-        if datasource:
-            database["dsn"] = db_executor.build_url(datasource)
-            database["kind"] = datasource.kind
-            database["datasource_name"] = datasource.name
-        else:
-            database["dsn"] = ""
-        # 所有接口取数默认入库两列：业务日期 statistical_date（运行当天）+ sub_shop_name（Cookie 对应子店铺）
-        _ensure_default_columns(datasource, database)
-    if preview:
-        database["dry_run"] = True
-        payload.setdefault("paging", {})["max_pages"] = 1
-        payload.setdefault("paging", {})["stop_when_total"] = ""
-        payload.setdefault("output", {})["log_json_chars"] = 20000
-
-    params: dict = {"_pipeline": payload}
-    needs_credential = False
-    if account:
-        from . import cookie_sink
-
-        if cookie_sink.parse_ref(account):
-            # 引用 Cookie 存储表里的一行（平台名称 + 店铺名称 + 子店铺名称），运行期读取 Cookie
-            params["_account"] = "{{cookieref:%s}}" % account
-        else:
-            # 交给 resolve_params 在运行时解密注入（含 Cookie），不落库
-            params["_account"] = "{{cred:%s}}" % account
-            needs_credential = True
-    return params, ([account] if needs_credential else [])
+    # 示例版：核心实现已移除
+    raise NotImplementedError("示例版未实现：管道参数构建")
 
 
 def resolve_account_required(db: Session, config: dict) -> list[str]:
@@ -393,25 +222,8 @@ def resolve_account_required(db: Session, config: dict) -> list[str]:
 
 
 def truncate_table(db: Session, config: dict) -> str:
-    """清空目标表（多账号批量运行时由接口层统一执行一次）。
-
-    单账号运行时仍由运行器自己清；多账号是一个账号一个任务，若每个任务都清，
-    最后只会剩下最后一个账号的数据，所以这里在入队前统一清一次，
-    并把各任务的 truncate_before 关掉。
-    """
-    database = config.get("db") or {}
-    table = str(database.get("table") or "").strip()
-    if not table:
-        raise ValueError("未配置目标表，无法清空")
-    datasource = db.get(DataSource, int(database.get("datasource_id") or 0))
-    if datasource is None:
-        raise ValueError("目标数据源不存在，无法清空")
-    from sqlalchemy import text
-
-    engine = db_executor.get_engine(datasource)
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM %s" % table))
-    return table
+    # 示例版：核心实现已移除
+    raise NotImplementedError("示例版未实现：目标表清空")
 
 
 def create_run(
@@ -424,36 +236,8 @@ def create_run(
     triggered_by: str = "",
     trigger_type: str = "manual",
 ) -> Run:
-    """把管道转成一次任务。"""
-    builtin = builtin_scripts.builtin_script(db, "pipeline")
-    if not builtin:
-        raise ValueError("内置取数管道未初始化，请重启平台服务")
-    merged = merge_config(pipeline.config, config)
-    if preview:
-        merged.setdefault("db", {})["dry_run"] = True
-    if dry_run:
-        merged.setdefault("db", {})["dry_run"] = True
-    merged["name"] = pipeline.name
-
-    errors = validate(db, merged, preview=preview or dry_run)
-    if errors:
-        raise ValueError("；".join(errors[:4]))
-
-    params, accounts = build_pipeline_params(db, merged, preview=preview)
-    run = runner.create_run(
-        db,
-        builtin,
-        params,
-        trigger_type="preview" if preview else trigger_type,
-        triggered_by=triggered_by,
-        timeout_seconds=builtin.timeout_seconds,
-    )
-    run.kind = PIPELINE_KIND
-    run.pipeline_id = pipeline.id
-    run.pipeline_name = pipeline.name
-    db.commit()
-    db.refresh(run)
-    return run
+    # 示例版：核心实现已移除
+    raise NotImplementedError("示例版未实现：取数任务创建")
 
 
 def create_account_runs(
@@ -464,43 +248,8 @@ def create_account_runs(
     triggered_by: str = "",
     trigger_type: str = "schedule",
 ) -> list[Run]:
-    """按配置里的账号批量建任务（定时任务用）：一个账号一个任务，清表只清一次。
-
-    与界面「运行」的行为一致：多选账号 → 每个账号各跑一遍（同一批次、并行排队）；
-    只选了一个账号 → 单任务。
-    """
-    merged = merge_config(pipeline.config, config)
-    accounts = pipeline_accounts(merged)
-    database = merged.get("db") or {}
-    truncate_once = bool(database.get("truncate_before")) and bool(database.get("enabled"))
-    if len(accounts) <= 1:
-        request = merged.setdefault("request", {})
-        if accounts:
-            request["account"] = accounts[0]
-        request.pop("accounts", None)
-        return [create_run(db, pipeline, config=merged, triggered_by=triggered_by,
-                           trigger_type=trigger_type)]
-
-    batch_id = uuid.uuid4().hex
-    runs: list[Run] = []
-    for index, ref in enumerate(accounts):
-        sub_config = copy.deepcopy(merged)
-        request = sub_config.setdefault("request", {})
-        request["account"] = ref
-        request.pop("accounts", None)
-        sub_config["_account_index"] = index
-        sub_config["_account_total"] = len(accounts)
-        if truncate_once:
-            sub_config.setdefault("db", {})["truncate_before"] = False
-        run = create_run(db, pipeline, config=sub_config, triggered_by=triggered_by,
-                         trigger_type=trigger_type)
-        run.batch_id = batch_id
-        runs.append(run)
-    if truncate_once:
-        # 入队后、执行前统一清一次，避免各账号互相清掉数据
-        truncate_table(db, merged)
-    db.commit()
-    return runs
+    # 示例版：核心实现已移除
+    raise NotImplementedError("示例版未实现：批量取数任务创建")
 
 
 def run_summary(run: Run) -> dict:
@@ -640,128 +389,5 @@ def _normalize_value(value):
 def run_process_preview(
     rows: list, code: str, context: dict | None = None, columns: list | None = None
 ) -> dict:
-    """在服务端运行「Python 处理」代码，返回输出行与日志（供配置向导的控制台即时验证）。
-
-    语义与内置运行器的处理节点保持一致。可用固定变量：
-    rows / columns / df / pd / page / log / json / re / dig / ctx。
-    原始数据来自「抓一页看看 JSON」抓取到的数据；输出写回 rows 或 result，
-    既支持 list[dict]，也支持二维列表（df.values.tolist()），按 columns 顺序入库。
-    """
-    import contextlib
-    import io
-
-    context = context or {}
-    logs: list[str] = []
-    stdout = io.StringIO()
-
-    def _log(*args):
-        logs.append(" ".join(str(a) for a in args))
-
-    def _dig(obj, path, default=None):
-        if not path:
-            return obj
-        cur = obj
-        for part in re.split(r"[.\[\]]+", str(path)):
-            if not part:
-                continue
-            if isinstance(cur, list):
-                try:
-                    cur = cur[int(part)]
-                    continue
-                except (ValueError, IndexError):
-                    return default
-            if isinstance(cur, dict) and part in cur:
-                cur = cur[part]
-            else:
-                return default
-        return cur
-
-    source_rows = [dict(r) if isinstance(r, dict) else r for r in (rows or [])]
-    fixed_columns = [str(c) for c in (columns or []) if str(c).strip()]
-    if not fixed_columns:
-        for r in source_rows:
-            if isinstance(r, dict):
-                for k in r.keys():
-                    if k not in fixed_columns:
-                        fixed_columns.append(k)
-    namespace = {
-        "rows": source_rows,
-        "columns": fixed_columns,
-        "page": int(context.get("page") or 0),
-        "log": _log,
-        "json": json,
-        "re": re,
-        "dig": _dig,
-        "ctx": {
-            "接口": context.get("url") or "",
-            "页": int(context.get("page") or 0),
-            "条数": len(source_rows),
-            "账号": context.get("account") or "",
-        },
-    }
-    try:
-        import pandas as pd
-
-        namespace["pd"] = pd
-        namespace["df"] = pd.DataFrame(source_rows) if source_rows else pd.DataFrame()
-    except Exception:  # noqa: BLE001
-        namespace["pd"] = None
-        namespace["df"] = None
-
-    error = ""
-    try:
-        with contextlib.redirect_stdout(stdout):
-            exec(compile(code, "<pipeline_process_preview>", "exec"), namespace)  # noqa: S102
-    except Exception as exc:  # noqa: BLE001
-        error = f"{type(exc).__name__}: {exc}"
-
-    printed = [line for line in stdout.getvalue().splitlines() if line.strip()]
-    result_rows = namespace.get("rows")
-    if result_rows is None or result_rows is source_rows:
-        # rows 未被重新赋值时，允许用固定变量 result 作为输出
-        alt = namespace.get("result")
-        if isinstance(alt, list):
-            result_rows = alt
-    if result_rows is None:
-        result_rows = source_rows
-    try:
-        import pandas as pd
-
-        if isinstance(result_rows, pd.DataFrame):
-            result_rows = json.loads(
-                result_rows.to_json(orient="records", force_ascii=False, date_format="iso")
-            )
-    except Exception:  # noqa: BLE001
-        pass
-    if not isinstance(result_rows, list):
-        error = error or "处理代码必须把结果写回 rows / result（列表或二维列表）或 pandas DataFrame"
-        result_rows = []
-    # 二维列表输出：按固定列顺序映射（df.values.tolist() 直接可用）
-    if result_rows and isinstance(result_rows[0], (list, tuple)):
-        result_rows = [dict(zip(fixed_columns, list(item))) for item in result_rows]
-
-    clean: list[dict] = []
-    for item in result_rows:
-        if isinstance(item, dict):
-            clean.append({k: _normalize_value(v) for k, v in item.items()})
-        else:
-            clean.append({"value": _normalize_value(item)})
-
-    if clean:
-        out_columns = list(clean[0].keys())
-    elif fixed_columns:
-        out_columns = list(fixed_columns)
-    elif source_rows and isinstance(source_rows[0], dict):
-        out_columns = list(source_rows[0].keys())
-    else:
-        out_columns = []
-
-    return {
-        "ok": not error,
-        "error": error,
-        "logs": logs + printed,
-        "columns": out_columns,
-        "rows": clean[:200],
-        "count_in": len(source_rows),
-        "count_out": len(clean),
-    }
+    # 示例版：核心实现已移除
+    raise NotImplementedError("示例版未实现：自定义处理代码预览")

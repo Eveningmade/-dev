@@ -3,6 +3,10 @@
 > **说明**：本仓库为脱敏后的示例副本。客户名称、店铺名称、平台名称、内部表名、
 > 内网地址、账号口令与主机路径均已替换为示例值（如 `示例品牌`、`电商平台A`、`内容平台C`、
 > `cookie_store`、`admin / change-me`）；示例中的 UUID 为占位符，需替换为你自己的配置。
+>
+> **示例版说明**：本仓库只保留平台框架（数据模型、路由、前端页面、执行引擎与配置存储）。
+> 登录编排、影刀对接、取数执行、Cookie 落库、通知发送等核心实现已移除，
+> 相关接口统一返回 `501`（`{"detail": "示例版未实现：…"}`），内置取数脚本与影刀登录脚本为空壳。
 
 | 项 | 内容 |
 | --- | --- |
@@ -133,8 +137,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 任务入队、并发控制、领取与派发、子进程执行、日志流式落盘、进度/结果解析、超时与取消、附件收集、结束回写（登录类回写账号）、通知触发 |
-| 代码位置 | `backend/app/services/runner.py`（`create_run` / `pick_queued_runs` / `LocalExecutor` / `finish_run` / `read_log` / `append_log` / `collect_artifacts`）、`services/scheduler.py` |
-| 关键约束 | 并发上限 = 节点 `concurrency` + 脚本 `concurrency_limit`；领取条件 = 节点能力标签 ⊇（脚本类型 + 脚本运行标签 + 任务运行标签）；超时 = `run.timeout_seconds` → `script.timeout_seconds` → `default_timeout`；日志文件 `data/logs/run_{id}.log`；结果约定 `sp_sdk.result(...)` 或 `##SP_RESULT##{json}`；退出码非 0 → failed |
 | 迭代注意点 | 新增任务类型（第 4 个 `kind`）时必须同步：`runs.kind` 前端 `KIND_TEXT`、`runner._execute` 分支、节点领取逻辑、自检 |
 
 ### M2 脚本管理（导入 / 转换 / 版本 / 在线编辑）
@@ -142,8 +144,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 收拢脚本包：解包 → 识别类型与入口 → 注入运行时适配层 → 生成 manifest → 版本管理 → 在线编辑 → 导出/再导入 → 触发运行 |
-| 代码位置 | `backend/app/services/script_manager.py`、`services/builtin_scripts.py`（内置登录器/检测器）、`routers/scripts.py` |
-| 关键约束 | 包目录 `data/packages/<code>/v<version>/`；Python 包固定注入 `sp_sdk.py` + `_sp_runner.py`；`scripts.code` 唯一（由名称生成）；脚本被运行中任务引用时禁止删除；内置脚本（登录/检测/管道/影刀登录）不出现在脚本列表 |
 | 迭代注意点 | 新增脚本类型需同步：`detect_package`、`_write_runtime_files`、`runner.build_command`、`agent._build_command`、前端 `TYPE_TEXT` 与运行表单 |
 
 ### M3 登录与 Cookie 生命周期
@@ -151,17 +151,13 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 平台登录规则维护、账号（含密码/扩展字段）加密存储、登录任务执行、Cookie 加密入库与过期、登录态检测、失效自动重登、**登录通道逐级降级**、**取数前 Cookie 预检** |
-| 代码位置 | `services/login_service.py`（`channel_chain` / `create_login_run` / `apply_result` / `_advance_channel` / `ensure_cookie` / `cookie_ready` / `scan_auto_tasks`）、`services/builtin_scripts.py`（内置登录器源码）、`services/yingdao_login_source.py`（影刀登录通道源码）、`routers/platforms.py`、`routers/accounts.py` |
-| 关键约束 | ① 通道链固定顺序 `auto → yingdao → manual`，平台级勾选 + 账号级禁用；② **通道当前不可用即视为该步失败直接跳过，绝不阻断流程**：影刀缺凭据 / 自动登录缺登录步骤 / 账号禁用某通道时按链路取第一个可用通道，并在 `_login_chain.note` 里写明原因（任务详情会显示），只有全部通道都不可用才拒绝发起；②′ 登录成功后可选把 Cookie **落库到公司数据库存储表**（`services/cookie_sink.py`，按「平台 + 店铺」更新），落库失败只写提示、不影响登录；③ 同一轮链路每通道只尝试一次；④ 账号关闭 `auto_relogin` 时不做自动降级与自动获取；⑤ 取数前预检：无进行中流程 → 判失败并自动获取；有进行中流程 → **排队等待**（上限 `cookie_wait_seconds`，默认 900s）超时判失败并通知；⑥ 登录态回写：成功=valid、失败=invalid、降级中=logging/manual；⑦ 人工登录即使平台没配登录步骤，也会直接打开 `login_url` 等人操作 |
-| 迭代注意点 | 新增登录通道需同步：`DEFAULT_CHAIN`、`CHANNEL_TEXT`、`channel_chain`、`create_login_run` 分支、`_advance_channel`、平台编辑页通道卡片、`/api/platforms/meta`、README 5.5、`login_chain_test.py` |
+| 迭代注意点 | 新增登录通道需同步：`DEFAULT_CHAIN`、`CHANNEL_TEXT`、`channel_chain`、`create_login_run` 分支、`_advance_channel`、平台编辑页通道卡片、`/api/platforms/meta`、README「平台登录通道」一节、`login_chain_test.py` |
 
 ### M4 影刀（ShadowBot）流程执行与影刀登录通道
 
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 把影刀流程从影刀客户端调起；同时提供「影刀流程登录通道」的两种对接方式：**影刀开放接口（oapi，取 token → dispatch/v2/task/start → job/query 轮询 → 输出参数取 Cookie）** 与通用 HTTP 调用（由影刀流程完成登录并回传 Cookie） |
-| 代码位置 | 应用识别 `script_manager.shadowbot_app()`（读包内 `package.json` 的 `uuid`）；执行模板 `runner.build_command/_format_command`、`agent/worker_agent.py::_build_command`；影刀安装探测 `routers/system.py::scan_yingdao`；影刀登录通道 `services/yingdao_login_source.py` + `routers/accounts.py::login_account(channel=yingdao)` |
-| 关键约束 | 执行模板占位符：`{cli}` `{app_id}` `{app_name}` `{entry}` `{params}` `{dir}` `{cwd}` `{run_id}` `{timeout}`；影刀 6.x 默认模板 `"{cli}" console task run --app-id {app_id} --inputs-file "{params}" --wait-timeout {timeout}`（同步执行 + 流式日志）；`{app_id}` 取自包内 `package.json`，无 uuid 的旧式影刀脚本回落到 `{entry}` 方式；未配置 `yingdao_cli` 时给出明确错误；流程代码以影刀客户端内的应用为准（平台只负责调度/传参/日志/通知）；**开放接口**：accessKeySecret 以 Fernet 密文存在 `yingdao_api.access_key_secret_enc`、执行时解密注入（与账号密码同一时机），接口与平台页都不回显；AppKey/Secret 缺失时回落「系统设置 → 集成凭据」的全局影刀凭据；`scheduleUuid` 必填，**应用 `robotUuid` 可留空**（留空即不带 `scheduleRelaParams`，按任务里编排的默认应用与参数执行 —— 影刀要求「指定运行参数必须指定 robotUuid」，两者要么都不传要么一起传）；任务参数（`params`）值支持 `{{username}}` 等占位符，账号密码只在运行时注入；任务超时 = 等待上限 + 180s；轮询按 `poll_interval`，状态用「完成/异常」关键字判定（未完成/运行中优先按进行中处理） |
 | 迭代注意点 | 影刀版本升级后先核对 CLI 子命令（`console task run --help`）；影刀 oapi 路径/字段变化时同步 `yingdao_login_source.py` 的内置脚本与 `mock.py` 里的假影刀云；新增影刀相关能力（如列表导入、触发器）应放进 M4 并补状态表 |
 
 ### M5 接口取数管道
@@ -169,8 +165,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 不写代码把「接口返回的 JSON」或「影刀流程抓到的页面数据」变成「数据库里的行」：取数(可翻页) → 原样保存响应 → 按路径提取 → (可选)Python 处理 → 字段映射入库/输出文件 |
-| 代码位置 | `backend/app/services/pipeline_service.py`（配置校验/参数构建/建任务）、`services/pipeline_source.py`（运行器源码模板）、`routers/pipelines.py`；影刀来源在运行器里走 `sp_sdk.yingdao()`（凭据取自集成凭据） |
-| 关键约束 | 来源 `source.type=http|yingdao`：http 必填 url，yingdao 必填 `scheduleUuid`（应用 uuid 可留空，按任务默认应用执行），输出参数默认找第一个 JSON 输出、可指定 `output_param`；影刀参数与静态列支持 `{{today}}/{{yesterday}}/{{shop_name}}/{{platform_code}}/{{account_name}}/{{username}}/{{timestamp}}`；字段映射来源以 `=` 开头为静态列（如 `={{today}}` → 统计日期）；命名参数 `{{page}}/{{page_size}}/{{base_url}}` 等；写库依赖节点具备 `pipeline` 标签与数据库驱动；只读数据源禁止写入；`mode=all|page` 决定整批或逐页入库；结果与原始响应落附件 |
 | 迭代注意点 | 新增来源/分页方式/处理节点需同步 `source_types`、`paging_modes`、运行器模板、前端向导步骤、`pipeline_test.py`；影刀 oapi 字段变化时同步 `yingdao_login_source.py` 与 mock |
 
 ### M6 数据库配置 / 连接 / SQL 任务
@@ -178,8 +172,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | **配置与使用分离**：`数据库配置` 只管连接参数与连通性；`数据库连接` 管连接状态与使用（SQL 控制台、表结构、建 SQL 任务）；SQL 任务由平台执行并回传结果 |
-| 代码位置 | `backend/app/services/db_executor.py`（URL 构建/引擎缓存/连接测试/查询/表结构）、`routers/resources.py`（datasource 相关）、`routers/scripts.py::create_script`（新建 SQL 任务）；前端 `pages/databases.js`、`pages/connections.js`、`pages/sql_task.js`、`pages/scripts.js` |
-| 关键约束 | 支持的库：MySQL/MariaDB、SQL Server、PostgreSQL、Oracle、SQLite；**驱动全部内置安装**（`PyMySQL` / `psycopg2-binary` / `pymssql` / `oracledb` / `pyodbc` + Python 内置 `sqlite3`，见 `backend/requirements.txt`），`GET /api/datasources/kinds` 返回各类型「驱动是否就绪 + 版本 + 安装命令」，前端「数据库配置」页顶部展示；连接池 `pool_pre_ping + pool_recycle`，改配置即 `dispose`；`read_only=True` 禁止写语句；列表返回 `connected / script_count / pipeline_count`；SQL 结果最多 500 行（控制台）/ 5000 行（任务）；命名参数 `:name` |
 | 迭代注意点 | 新增库类型需改 `db_executor.DEFAULT_PORTS/build_url/DRIVER_HINT` + `resources.KINDS` + 前端类型下拉；SQL 任务默认只在具备 `sql` 标签的节点执行（平台本机自带） |
 
 ### M7 定时任务
@@ -187,8 +179,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 按 cron 触发脚本；并发策略；任务超时覆盖；通知规则绑定；下次执行时间计算 |
-| 代码位置 | `services/scheduler.py`、`routers/automation.py`（schedules 段） |
-| 关键约束 | cron 五段（分 时 日 月 周，0=周一）；`concurrency_policy=skip` 时上一任务未结束则跳过；平台级还有「定时自动登录」（`platforms.auto_login_cron`） |
 | 迭代注意点 | 修改调度实现需同时看「平台定时自动登录」与「自动检测间隔」两条自动链路，避免重复触发 |
 
 ### M8 通知通道与规则
@@ -196,8 +186,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 任务结束后按规则推送到通道：企业微信/钉钉/飞书群机器人、飞书多维表格、飞书在线表格、公司数据库、通用 Webhook、邮件 |
-| 代码位置 | `services/notifiers.py`、`routers/automation.py`（notifications / notify-rules 段） |
-| 关键约束 | 配置加密存储（`config_enc`）；标题模板变量 `{script_name}/{status_text}/{duration}/{finished_at}/{result.xxx}`；`events` 支持 success/failed/timeout 等 |
 | 迭代注意点 | 新通道需实现 `send()` 契约 + 前端字段描述（`/channels` 返回 fields）+ 自检「配置保存 + 测试发送」 |
 
 ### M9 执行节点（Agent）
@@ -205,8 +193,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 把任务分发到多台机器：节点注册/心跳、按标签与并发领取任务、下载脚本包、本地执行、日志与结果回传 |
-| 代码位置 | `agent/worker_agent.py`（零第三方依赖）、`backend/app/routers/worker_api.py`、前端 `pages/workers.js` |
-| 关键约束 | 标签匹配决定派发；`claim` 返回 `timeout_seconds / package_url / yingdao_cli / yingdao_run_template / python_exe`；日志回传后平台按需返回 `cancel=true`（节点应终止）；SQL 任务默认只在带 `sql` 标签的节点执行（本机自带） |
 | 迭代注意点 | 节点端与平台端命令构造必须保持一致（`runner._format_command` ↔ `worker_agent._build_command`），改模板占位符要同时改两处 |
 
 ### M10 系统设置 / 审计 / 版本
@@ -214,8 +200,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 界面可改的运行参数（影刀 CLI、执行模板、Python 解释器、并发、轮询间隔、登录降级开关…）、**集成凭据（影刀 / 钉钉）**、系统信息、审计日志、日志清理 |
-| 代码位置 | `services/runtime_config.py`、`services/integrations.py`、`routers/system.py`、`routers/integrations.py` |
-| 关键约束 | 可改键白名单 `runtime_config.EDITABLE_KEYS`；改设置后自动 `ensure_local_worker()`（刷新标签）与 `scheduler.reload_all()`；所有敏感操作写审计；**集成凭据**整体 `encrypt_json` 落库（`system_settings.value`），密钥字段只在执行期解密，接口只回「是否已配置 + 掩码」，留空=沿用、`clear=[字段]`=清空、`reveal` 仅管理员；影刀凭据被平台影刀通道回落复用，两套凭据都会注入脚本参数 `_integrations` 供 `sp_sdk.dingtalk()/yingdao()` 使用 |
 | 迭代注意点 | 新增可改参数：加白名单 + 前端「系统设置」字段 + 读取处使用 `runtime_config.get_*`（不要在业务里直接读 `settings`） |
 
 ### M11 用户与权限
@@ -223,8 +207,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 登录鉴权、角色权限、口令安全 |
-| 代码位置 | `services/security.py`（JWT/Fernet/PBKDF2）、`routers/auth.py`、`deps.py` |
-| 关键约束 | 用户端用 `Authorization: Bearer <token>`（或 Cookie `sp_token`）；写操作 `require_operator`，系统设置 `require_admin`；凭证/Cookie 用 Fernet 加密，`SP_SECRET_KEY` 丢失不可解 |
 | 迭代注意点 | 新增接口必须显式声明依赖（`require_operator/require_admin`）并写 `audit(...)`；接口级权限不做隐含继承 |
 
 ### M12 内置模拟站点（演示与自检基座）
@@ -232,8 +214,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 提供零成本可验证的登录/取数/影刀登录 HTTP 目标：`/mock/login`、`/mock/home`、`/mock/api/check`、`/mock/api/orders`、`/mock/yingdao/login`，**假影刀云**（`/mock/yingdao/oapi/token|dispatch/...`），以及**假钉钉**（`/mock/dingtalk/v1.0/oauth2/accessToken`、`/gettoken`、`/robot/send`、`/topapi/message/corpconversation/asyncsend_v2`、`/v1.0/doc/workbooks/.../ranges/...`、`/mock/dingtalk/_messages`） |
-| 代码位置 | `backend/app/routers/mock.py` |
-| 关键约束 | 只用于演示/自检；`/mock/yingdao/login` 验证「影刀登录通道 · 通用 HTTP」契约，`/mock/yingdao/oapi/*` 验证「影刀开放接口」契约（`login_chain_test.py` 第 5 节），`/mock/dingtalk/*` 验证「集成凭据 → 钉钉」与脚本内 `sp_sdk.dingtalk()`（`integration_test.py`） |
 | 迭代注意点 | 新增平台能力时优先扩展 mock 站点，让自检可离线跑通 |
 
 ### M13 智能助手（Agent / Skill）
@@ -241,8 +221,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 把自然语言指令转换成平台已有能力调用：`daily_fetch`（运行取数管道）、`run_status`（任务状态）、`list_pipelines`（任务列表）、`data_query`（语义层查数/明细）、`bi_summary`（固定指标速览 + BI 下钻入口）、`daily_digest`（抓取日报）；执行仍走 `pipelines.run_pipeline`，Agent 不重复实现调度 |
-| 代码位置 | `backend/app/services/agent_skills.py`（Skill 注册表与意图识别）、`backend/app/routers/agent.py`（API）、`frontend-legacy/js/pages/assistant.js`（Admin 内嵌聊天页）、`archive/chat-web/`（React + Tailwind 独立聊天应用） |
-| 关键约束 | `operator` 及以上才可发指令；`POST /api/agent/chat` 支持 `dry_run=true`（试运行，不写业务库）、`wait_seconds`（0–30）与 `pipeline_id`（列表卡片「运行」按钮直接指定任务）；按天管道会把补录区间收敛到今天，月度任务保持原口径；意图识别当前用关键词打分，斜杠指令 `/skill_name` 可精确指定。**结构化意图输出**：回复一律 `{reply, skill, card}`，`card.type` 为 `run` / `list` / `suggest` / `chart` / `table` / `digest` / `link`；列表卡片带 `items[{id,name,code,status,status_label,last_run_at}]`，运行卡片带 `progress` 与 `exports{result,dict}`，`link` 卡片只给结论并引导到 BI 深挖，`table` 卡片承载一次性明细，`digest` 卡片承载主动日报；前端用生成式 UI 渲染，不展示 Markdown 数字列表 |
 | 迭代注意点 | 接 LangChain / WorkBuddy function calling 时只需替换 `agent_skills.match()`，保持返回 `(skill, params)` 契约；新增 Skill 用 `register(Skill(...))`；企业微信/飞书/钉钉机器人可复用同一套 `/api/agent/chat`；实时状态已改为 WebSocket `/ws/runs/{id}` 推送进度/日志尾，轮询仅作为断线回退 |
 
 ### M14 数据洞察 / 语义层 Text-to-SQL
@@ -250,8 +228,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 把字段字典 `{table}_dict` 作为语义层，把业务语言（消耗/订单/GMV/库存、日期、店铺、计划）映射到物理字段；自然语言解析为受控的只读聚合 SQL，返回结构化 `chart` 卡片；同时提供表格浏览与数据血缘 |
-| 代码位置 | `backend/app/routers/insights.py`、`backend/app/routers/exports.py::_dict_columns`、`backend/app/services/db_executor.py`、`frontend-legacy/js/pages/insights.js`、`frontend-legacy/js/pages/assistant.js`（图表卡片） |
-| 关键约束 | 只允许 SELECT；表名/字段全部来自字典白名单，日期、指标、维度、比较符由受控规则解析；数值字段统一 `CAST(NULLIF(col,'') AS DECIMAL(18,4))` 兼容接口返回的字符串型数字；聚合结果最多 30 个数据点（`chart` 卡片），明细结果最多 100 行（`table` 卡片，中文列名）；"失败/异常"类问询直接查平台 `runs` 表返回失败任务明细；`semantic`、`sql` 随卡片一起返回供前端展示 |
 | 迭代注意点 | 接大模型 function calling 时，把 `_date_range` / `_metric_of` / `_dimension_of` 换成 LLM 输出的同一份结构化参数即可；语义字典越完整，准确率越高；血缘当前取最近 10 次 Run 的 pipeline/source/worker/time，前端以「数据源接口 → 采集任务 → 执行节点 → 业务数据表」拓扑图呈现，后续可补代理 IP 与接口原始请求；图表可通过「保存为看板」沉淀到浏览器本地 `sp_insight_saved`，形成一次性分析 → 看板资产的闭环 |
 
 ### M15 组织架构与权限（动态工具发现）
@@ -259,8 +235,6 @@
 | 项 | 说明 |
 | --- | --- |
 | 职责 | 用 `users.department` 与 `pipelines.app_tags` 做数据层/路由层硬隔离，不依赖 Prompt 约束：后端只把有权限的 Skill 与任务交给前端/大模型，执行前再校验一次 |
-| 代码位置 | `backend/app/services/permissions.py`、`backend/app/routers/permissions.py`、`backend/app/routers/agent.py`、`backend/app/routers/insights.py`、`frontend-legacy/js/pages/permissions.js` |
-| 关键约束 | 管理员绕过；未分配部门的老账号保持兼容；已分配部门的用户只能看到 `app_tags` 白名单内的任务；Skill 用 `departments` 字段过滤；越权请求返回礼貌拒绝文案，不暴露任务是否存在 |
 | 迭代注意点 | 当前部门是字符串白名单，后续可升级为真正的 `departments` 表 + 多对多授权；自然语言到标签的路由已前置到 `permissions.allowed_pipelines`，可替换为向量检索而不改变执行拦截 |
 
 ---

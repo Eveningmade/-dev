@@ -167,6 +167,12 @@ for router in (
     app.include_router(router)
 
 
+@app.exception_handler(NotImplementedError)
+async def not_implemented(request: Request, exc: NotImplementedError):
+    """示例版：登录编排、取数执行、影刀对接、Cookie 落库、通知发送等核心实现已移除。"""
+    return JSONResponse(status_code=501, content={"detail": str(exc) or "示例版未实现"})
+
+
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):  # pragma: no cover
     return JSONResponse(status_code=500, content={"detail": f"服务器内部错误: {exc}"})

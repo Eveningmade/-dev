@@ -256,13 +256,8 @@ def _plain_text(title: str, markdown: str) -> str:
 # 各通道实现
 # --------------------------------------------------------------------------- #
 def _post_json(url: str, payload: dict, headers: dict | None = None) -> tuple[bool, str]:
-    try:
-        resp = requests.post(url, json=payload, headers=headers or {}, timeout=TIMEOUT)
-        if resp.status_code >= 400:
-            return False, f"HTTP {resp.status_code}: {resp.text[:300]}"
-        return True, resp.text[:300]
-    except Exception as exc:
-        return False, str(exc)[:300]
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def _dingtalk_sign(secret: str) -> str:
@@ -279,229 +274,64 @@ def _feishu_sign(secret: str, timestamp: str) -> str:
 
 
 def _send_wecom(cfg: dict, title: str, markdown: str) -> tuple[bool, str]:
-    url = cfg.get("webhook", "")
-    if cfg.get("mention_all", True):
-        markdown += "\n<@all>"
-    return _post_json(url, {"msgtype": "markdown", "markdown": {"content": f"**{title}**\n{markdown}"}})
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def _send_dingtalk(cfg: dict, title: str, markdown: str) -> tuple[bool, str]:
-    url = cfg.get("webhook", "")
-    if cfg.get("secret"):
-        url += _dingtalk_sign(cfg["secret"])
-    return _post_json(url, {"msgtype": "markdown", "markdown": {"title": title, "text": f"### {title}\n{markdown}"}})
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def _send_feishu(cfg: dict, title: str, markdown: str) -> tuple[bool, str]:
-    payload: dict[str, Any] = {"msg_type": "text", "content": {"text": _plain_text(title, markdown)}}
-    if cfg.get("secret"):
-        timestamp = str(int(time.time()))
-        payload["timestamp"] = timestamp
-        payload["sign"] = _feishu_sign(cfg["secret"], timestamp)
-    return _post_json(cfg.get("webhook", ""), payload)
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def _send_webhook(cfg: dict, run: Run) -> tuple[bool, str]:
-    body_tpl = cfg.get("body") or "{}"
-    rendered = render_template(body_tpl, run)
-    try:
-        payload = json.loads(rendered)
-    except json.JSONDecodeError:
-        payload = {"text": rendered}
-    headers = {k: render_template(str(v), run) for k, v in (cfg.get("headers") or {}).items()}
-    method = (cfg.get("method") or "POST").upper()
-    try:
-        resp = requests.request(method, cfg.get("url", ""), json=payload, headers=headers, timeout=TIMEOUT)
-        if resp.status_code >= 400:
-            return False, f"HTTP {resp.status_code}: {resp.text[:300]}"
-        return True, resp.text[:300]
-    except Exception as exc:
-        return False, str(exc)[:300]
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def _feishu_token(cfg: dict) -> str:
-    ok, body = _post_json(
-        "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
-        {"app_id": cfg.get("app_id", ""), "app_secret": cfg.get("app_secret", "")},
-    )
-    if not ok:
-        raise RuntimeError(f"获取飞书 token 失败: {body}")
-    data = json.loads(body)
-    if data.get("code") != 0:
-        raise RuntimeError(f"获取飞书 token 失败: {data.get('msg')}")
-    return data["tenant_access_token"]
+    # 示例版：核心实现已移除
+    return ""
 
 
 def _send_feishu_bitable(cfg: dict, run: Run) -> tuple[bool, str]:
-    token = _feishu_token(cfg)
-    fields = {}
-    for name, tpl in (cfg.get("fields") or {}).items():
-        fields[name] = render_template(str(tpl), run)
-    url = (
-        f"https://open.feishu.cn/open-apis/bitable/v1/apps/{cfg.get('app_token')}"
-        f"/tables/{cfg.get('table_id')}/records/batch_create"
-    )
-    ok, body = _post_json(url, {"records": [{"fields": fields}]}, {"Authorization": f"Bearer {token}"})
-    if not ok:
-        return False, body
-    data = json.loads(body)
-    if data.get("code") != 0:
-        return False, str(data.get("msg"))
-    return True, "已写入多维表格"
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def _send_feishu_sheet(cfg: dict, run: Run) -> tuple[bool, str]:
-    token = _feishu_token(cfg)
-    columns = cfg.get("columns") or []
-    values = [[render_template(str(tpl), run) for tpl in columns]]
-    url = (
-        f"https://open.feishu.cn/open-apis/sheets/v2/spreadsheets/{cfg.get('spreadsheet_token')}/values_append"
-    )
-    ok, body = _post_json(
-        url,
-        {"valueRange": {"range": cfg.get("range", ""), "values": values}},
-        {"Authorization": f"Bearer {token}"},
-    )
-    if not ok:
-        return False, body
-    data = json.loads(body)
-    if data.get("code") != 0:
-        return False, str(data.get("msg"))
-    return True, "已追加到在线表格"
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def _send_database(db: Session, cfg: dict, run: Run) -> tuple[bool, str]:
-    ds = db.get(DataSource, int(cfg.get("datasource_id") or 0))
-    if not ds:
-        return False, "通知中配置的数据源不存在"
-    table = cfg.get("table") or ""
-    if not table:
-        return False, "未配置目标表名"
-    mapping = cfg.get("fields") or {}
-    if not mapping:
-        return False, "未配置字段映射"
-    columns = ", ".join(mapping.keys())
-    placeholders = ", ".join(f":v{i}" for i in range(len(mapping)))
-    values = {f"v{i}": render_template(str(tpl), run) for i, tpl in enumerate(mapping.values())}
-    sql = f"INSERT INTO {table} ({columns}) VALUES ({placeholders})"
-    try:
-        engine = db_executor.get_engine(ds)
-        with engine.connect() as conn:
-            conn.execute(sql_text(sql), values)
-            conn.commit()
-        return True, "已写入数据库"
-    except Exception as exc:
-        return False, str(exc)[:300]
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def _send_email(cfg: dict, title: str, markdown: str) -> tuple[bool, str]:
-    host = cfg.get("smtp_host", "")
-    port = int(cfg.get("smtp_port") or 465)
-    user = cfg.get("smtp_user", "")
-    password = cfg.get("smtp_password", "")
-    receivers = [x.strip() for x in str(cfg.get("to", "")).split(",") if x.strip()]
-    if not receivers:
-        return False, "未配置收件人"
-    msg = MIMEText(markdown.replace("**", "").replace("```", ""), "plain", "utf-8")
-    msg["Subject"] = Header(title, "utf-8")
-    msg["From"] = user
-    msg["To"] = ",".join(receivers)
-    try:
-        if cfg.get("use_ssl", True):
-            server = smtplib.SMTP_SSL(host, port, timeout=TIMEOUT)
-        else:
-            server = smtplib.SMTP(host, port, timeout=TIMEOUT)
-            server.starttls()
-        server.login(user, password)
-        server.sendmail(user, receivers, msg.as_string())
-        server.quit()
-        return True, "邮件已发送"
-    except Exception as exc:
-        return False, str(exc)[:300]
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 # --------------------------------------------------------------------------- #
 def send(db: Session, notification: Notification, run: Run, rule: NotifyRule | None = None) -> tuple[bool, str]:
-    cfg = decrypt_json(notification.config_enc)
-    title, markdown = build_message(run, rule)
-    channel = notification.channel
-    try:
-        if channel == "wecom":
-            return _send_wecom(cfg, title, markdown)
-        if channel == "dingtalk":
-            return _send_dingtalk(cfg, title, markdown)
-        if channel == "feishu":
-            return _send_feishu(cfg, title, markdown)
-        if channel == "feishu_bitable":
-            return _send_feishu_bitable(cfg, run)
-        if channel == "feishu_sheet":
-            return _send_feishu_sheet(cfg, run)
-        if channel == "database":
-            return _send_database(db, cfg, run)
-        if channel == "webhook":
-            return _send_webhook(cfg, run)
-        if channel == "email":
-            return _send_email(cfg, title, markdown)
-        return False, f"未知通知通道: {channel}"
-    except Exception as exc:
-        return False, str(exc)[:300]
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def dispatch_run_notifications(db: Session, run: Run) -> list[dict]:
-    """按规则把运行结果推送到所有匹配的通知通道。"""
-    rules = db.query(NotifyRule).filter(NotifyRule.enabled.is_(True)).all()
-    results: list[dict] = []
-    for rule in rules:
-        if rule.pipeline_id and rule.pipeline_id != run.pipeline_id:
-            continue
-        if rule.script_id:
-            if rule.script_id != run.script_id:
-                continue
-            if getattr(rule, "pipeline_id", None) is None and run.pipeline_id:
-                # 脚本规则不匹配取数管道任务
-                continue
-        events = set(rule.events or []) or {"any"}
-        allowed: set[str] = set()
-        for event in events:
-            allowed |= EVENT_MAP.get(event, set())
-        if run.status not in allowed:
-            continue
-        for nid in rule.notification_ids or []:
-            notification = db.get(Notification, nid)
-            if not notification or not notification.enabled:
-                continue
-            ok, message = send(db, notification, run, rule)
-            results.append(
-                {"rule_id": rule.id, "notification_id": nid, "name": notification.name, "ok": ok, "message": message}
-            )
-    if results:
-        db.commit()
-    run.notified = True
-    return results
+    # 示例版：核心实现已移除
+    return []
 
 
 def _send_text(db: Session, notification: Notification, title: str, markdown: str) -> tuple[bool, str]:
-    """事件类提醒（无任务上下文）只走支持文本的通道。"""
-    cfg = decrypt_json(notification.config_enc)
-    channel = notification.channel
-    try:
-        if channel == "wecom":
-            return _send_wecom(cfg, title, markdown)
-        if channel == "dingtalk":
-            return _send_dingtalk(cfg, title, markdown)
-        if channel == "feishu":
-            return _send_feishu(cfg, title, markdown)
-        if channel == "email":
-            return _send_email(cfg, title, markdown)
-        if channel == "webhook":
-            return _post_json(
-                cfg.get("url", ""),
-                {"title": title, "content": markdown, "text": f"{title}\n{markdown}", "event": "alert"},
-                cfg.get("headers"),
-            )
-        return False, "该通道需要任务上下文，不支持事件类提醒"
-    except Exception as exc:
-        return False, str(exc)[:300]
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def notify_text(
@@ -512,67 +342,10 @@ def notify_text(
     script_id: int | None = None,
     pipeline_id: int | None = None,
 ) -> list[dict]:
-    """发送与任务无关的文本提醒（如 Cookie 失效、自动登录已发起）。"""
-    rules = db.query(NotifyRule).filter(NotifyRule.enabled.is_(True)).all()
-    results: list[dict] = []
-    for rule in rules:
-        if rule.pipeline_id and rule.pipeline_id != pipeline_id:
-            continue
-        if rule.script_id and script_id and rule.script_id != script_id:
-            continue
-        if rule.script_id and not script_id:
-            continue
-        sent: set[int] = set()
-        for nid in rule.notification_ids or []:
-            if nid in sent:
-                continue
-            sent.add(nid)
-            notification = db.get(Notification, nid)
-            if not notification or not notification.enabled:
-                continue
-            ok, message = _send_text(db, notification, title, markdown)
-            results.append(
-                {"rule_id": rule.id, "notification_id": nid, "name": notification.name, "ok": ok,
-                 "message": message, "event": "alert"}
-            )
-    return results
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
 
 
 def test_notification(db: Session, notification: Notification) -> tuple[bool, str]:
-    cfg = decrypt_json(notification.config_enc)
-    demo = Run(
-        id=0,
-        script_code="demo_script",
-        script_name="通知通道连通性测试",
-        script_type="python",
-        script_version=1,
-        status="success",
-        trigger_type="manual",
-        triggered_by="系统测试",
-        worker_name="测试节点",
-        started_at=datetime.now(),
-        finished_at=datetime.now(),
-        duration_ms=1234,
-        exit_code=0,
-        result={"message": "这是一条测试结果", "count": 1},
-    )
-    try:
-        if notification.channel == "wecom":
-            return _send_wecom(cfg, "通知通道测试", "这是一条来自脚本运行平台的测试消息。")
-        if notification.channel == "dingtalk":
-            return _send_dingtalk(cfg, "通知通道测试", "这是一条来自脚本运行平台的测试消息。")
-        if notification.channel == "feishu":
-            return _send_feishu(cfg, "通知通道测试", "这是一条来自脚本运行平台的测试消息。")
-        if notification.channel == "feishu_bitable":
-            return _send_feishu_bitable(cfg, demo)
-        if notification.channel == "feishu_sheet":
-            return _send_feishu_sheet(cfg, demo)
-        if notification.channel == "database":
-            return _send_database(db, cfg, demo)
-        if notification.channel == "webhook":
-            return _send_webhook(cfg, demo)
-        if notification.channel == "email":
-            return _send_email(cfg, "通知通道测试", "这是一条来自脚本运行平台的测试消息。")
-        return False, "未知通道"
-    except Exception as exc:
-        return False, str(exc)[:300]
+    # 示例版：核心实现已移除
+    return (False, "示例版未实现：通知发送")
