@@ -1,0 +1,49 @@
+# ============================================================
+# 配置中心模板（可提交到 Git，不含任何真实密码）
+# 用法：复制为 config.dev.yaml / config.prod.yaml 后填写
+#       cp config/config.example.yaml config/config.dev.yaml
+#
+# 优先级：环境变量(SP_*) / .env  >  config.<env>.yaml  >  代码默认值
+# 敏感值推荐写成 ${ENV_VAR}，运行时从环境变量注入，避免明文落库。
+# ============================================================
+
+app:
+  name: "RPA 脚本运行平台"
+  version: "1.0.0"
+
+server:
+  host: "0.0.0.0"          # 0.0.0.0 = 局域网可访问
+  port: 8000
+  public_host: ""          # 留空 = 自动探测本机 IPv4
+
+security:
+  secret_key: "${SP_SECRET_KEY}"       # 用于签发 JWT / 加密店铺密码，务必替换
+  token_expire_minutes: 720
+  admin_username: "admin"
+  admin_password: "${SP_ADMIN_PASSWORD}"  # 首次启动时用于创建管理员账号
+
+database:
+  # 留空 = 使用 backend/data/platform.db (SQLite)
+  url: ""
+  # 如需 MySQL / PostgreSQL，取消注释并让 url 留空：
+  # driver: "mysql+pymysql"
+  # host: "127.0.0.1"
+  # port: 3306
+  # user: "rpa"
+  # password: "${SP_DB_PASSWORD}"
+  # name: "rpa"
+
+ai_providers:
+  deepseek:
+    api_key: "${DEEPSEEK_API_KEY}"
+    base_url: "https://api.deepseek.com"
+  local_llm:
+    base_url: "http://localhost:11434"
+
+platform_credentials:
+  # 仅作为脱敏示例；正式环境的平台账号请通过平台「账号管理」入库（加密存储）
+  tmall:
+    username: ""
+    password: "${TMALL_PASSWORD}"
+  oceanengine:
+    app_key: "${OCEANENGINE_APP_KEY}"

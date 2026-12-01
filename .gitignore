@@ -1,0 +1,36 @@
+# 运行数据与临时文件
+backend/data/
+backend/.env
+agent/config.json
+agent/work/
+agent_test.log
+server.out.log
+server.err.log
+.playwright-cli/
+*.png
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.log
+.DS_Store
+
+# 敏感配置：只提交模板，本地环境配置不入库
+backend/config/*.yaml
+!backend/config/config.example.yaml
+
+# 前端依赖与构建产物
+frontend/node_modules/
+frontend/dist/
+frontend-legacy/node_modules/
+
+# 测试产物：只保留说明文件，内容可随时整目录清理
+test-output/*
+!test-output/README.md
+
+# 备份与归档
+backups/
+archive/*/node_modules/
+
+# IDE / 会话数据（本地环境）
+.codebuddy/

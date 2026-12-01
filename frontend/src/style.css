@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  /* 文字层级 */
+  --sp-text-title: #1e293b; /* slate-800 */
+  --sp-text-body: #475569; /* slate-600 */
+  --sp-text-muted: #94a3b8; /* slate-400 */
+  /* 边框与分割线 */
+  --sp-border: #e2e8f0; /* slate-200 */
+  --sp-border-soft: #f1f5f9; /* slate-100 */
+}
+
+body {
+  margin: 0;
+  background: #f8fafc;
+  color: var(--sp-text-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@layer components {
+  /* 卡片：全局唯一形态 */
+  .sp-card {
+    @apply rounded-xl border border-slate-200 bg-white shadow-sm;
+  }
+
+  /* 文字层级：主标题 / 正文 / 辅助 */
+  .sp-title {
+    @apply text-sm font-semibold text-slate-800;
+  }
+  .sp-text {
+    @apply text-sm text-slate-600;
+  }
+  .sp-muted {
+    @apply text-xs text-slate-400;
+  }
+
+  /* 表格：只保留水平分割线，无竖线 */
+  .sp-table {
+    @apply w-full border-collapse;
+  }
+  .sp-table th {
+    @apply border-b border-slate-100 px-4 py-3 text-left text-xs font-normal text-slate-500;
+  }
+  .sp-table td {
+    @apply border-b border-slate-100 px-4 py-3.5 text-sm text-slate-600;
+  }
+  .sp-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .sp-table tbody tr:hover {
+    @apply bg-slate-50/70;
+  }
+
+  /* 值展示：等宽代码块 */
+  .sp-value {
+    @apply rounded bg-slate-100 px-2 py-1 font-mono text-xs text-slate-600;
+  }
+}

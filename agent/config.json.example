@@ -1,0 +1,12 @@
+{
+  "server": "http://127.0.0.1:8000",
+  "worker_key": "在平台『执行节点』页面创建节点后复制的令牌",
+  "name": "影刀节点-01",
+  "concurrency": 2,
+  "tags": ["python", "pipeline", "yingdao"],
+  "python_exe": "",
+  "yingdao_cli": "D:\\ShadowBot\\ShadowBot.exe",
+  "yingdao_run_template": "\"{cli}\" run --file \"{entry}\" --params \"{params}\"",
+  "work_dir": "work",
+  "poll_interval": 3
+}

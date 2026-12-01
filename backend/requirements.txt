@@ -1,0 +1,22 @@
+# Script Platform - backend dependencies
+# install: pip install -r requirements.txt
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.5
+pydantic-settings==2.7.1
+SQLAlchemy==2.0.36
+APScheduler==3.11.0
+python-multipart==0.0.20
+requests==2.32.3
+cryptography==44.0.0
+
+# 公司数据库驱动（全部内置安装，开箱即用；SQLite 用 Python 标准库）
+PyMySQL==1.1.1
+psycopg2-binary==2.9.13
+pymssql==2.4.4
+oracledb==26.0.1
+pyodbc==5.3.0
+
+# 内置数据分析 / Excel 库：接口取数的「Python 处理」节点与脚本可直接 import，无需手动 pip install
+pandas==2.2.3
+openpyxl==3.1.5
